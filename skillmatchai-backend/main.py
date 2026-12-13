@@ -9,8 +9,8 @@ setup_logging()
 
 app = FastAPI(
     title="SkillMatch AI API",
-    version="1.0.0",
-    description="AI-powered volunteer-to-task allocation engine",
+    version="2.0.0",
+    description="Hybrid deterministic + AI disaster-relief volunteer allocation engine",
 )
 
 app.add_middleware(
@@ -22,6 +22,12 @@ app.add_middleware(
 )
 
 app.include_router(router, prefix="/api/v1")
+
+
+@app.get("/")
+async def root():
+    return {"service": "SkillMatch AI API", "version": "2.0.0", "health": "/api/v1/health"}
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))

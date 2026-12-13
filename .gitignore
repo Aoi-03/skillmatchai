@@ -1,0 +1,16 @@
+# Local scratch, form screenshots & OS files
+temp.md
+1.png
+2.png
+.DS_Store
+Thumbs.db
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local environment overrides
+.env*.local
