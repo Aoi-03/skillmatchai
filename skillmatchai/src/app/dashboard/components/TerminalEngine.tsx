@@ -1,8 +1,14 @@
 'use client';
 import React, { useState, useEffect, useRef } from 'react';
 import { Terminal, CheckCircle2, Loader2, AlertTriangle } from 'lucide-react';
-import { VolunteerPayload, TaskPayload, optimizeAllocation } from '@/lib/api';
-import { useAllocation, mapToMatchResult } from '@/lib/AllocationContext';
+import {
+  LockedAssignment,
+  ScoringSettings,
+  TaskPayload,
+  VolunteerPayload,
+  optimizeAllocationStream,
+} from '@/lib/api';
+import { useAllocation } from '@/lib/AllocationContext';
 
 interface TerminalStep {
   id: string;
@@ -13,6 +19,8 @@ interface TerminalStep {
 interface TerminalEngineProps {
   volunteers: VolunteerPayload[];
   tasks: TaskPayload[];
+  lockedAssignments: LockedAssignment[];
+  scoringSettings: ScoringSettings;
   onComplete: () => void;
   onError: (msg: string) => void;
 }
@@ -20,148 +28,134 @@ interface TerminalEngineProps {
 export default function TerminalEngine({
   volunteers,
   tasks,
+  lockedAssignments,
+  scoringSettings,
   onComplete,
   onError,
 }: TerminalEngineProps) {
-  const [visibleSteps, setVisibleSteps] = useState<TerminalStep[]>([]);
-  const [progress, setProgress] = useState(10);
+  const [visibleSteps, setVisibleSteps] = useState<TerminalStep[]>([
+    {
+      id: 'init',
+      text: `Initializing SkillMatch Hybrid Engine (${volunteers.length} volunteers · ${tasks.length} tasks)...`,
+      type: 'info',
+    },
+  ]);
+  const [activeStep, setActiveStep] = useState<string | null>('init');
+  const [progress, setProgress] = useState(5);
   const [done, setDone] = useState(false);
   const [failed, setFailed] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const {
-    feedbackHistory,
-    options,
-    setResults,
-    setShortageAlerts,
-    setStageMetrics,
-    setLastRunAt,
-    setLoading,
-    setError,
-  } = useAllocation();
+  const { applyAllocationResponse, dispatchPriorityCalls, setLoading, setError } = useAllocation();
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
 
-    const pushStep = (step: TerminalStep, pct: number) => {
-      if (cancelled) return;
-      setVisibleSteps((prev) => [...prev, step]);
-      setProgress(pct);
-    };
+    async function executeStream() {
+      try {
+        const response = await optimizeAllocationStream(
+          volunteers,
+          tasks,
+          (evt) => {
+            if (cancelled) return;
+            if (evt.type === 'stage') {
+              const id = `stage-${evt.stage}-${Date.now()}`;
+              setActiveStep(id);
+              setProgress(evt.progress);
+              setVisibleSteps((prev) => [...prev, { id, text: evt.message, type: 'info' }]);
+            }
+          },
+          lockedAssignments,
+          scoringSettings
+        );
 
-    const runPipeline = async () => {
-      setLoading(true);
-      setVisibleSteps([]);
+        if (cancelled) return;
 
-      const availCount = volunteers.filter(
-        (v) =>
-          !['on-leave', 'on leave', 'unavailable', 'no-show', 'busy'].includes(
-            v.availability.toLowerCase()
-          )
-      ).length;
+        if ('error' in response) {
+          setFailed(true);
+          setLoading(false);
+          setError(response.message);
+          setVisibleSteps((prev) => [
+            ...prev,
+            { id: 'step-error', text: `ERROR: ${response.message}`, type: 'error' },
+          ]);
+          onError(response.message);
+          return;
+        }
 
-      pushStep(
-        { id: 'init', text: 'Starting SkillMatch Hybrid Optimizer v2.0...', type: 'info' },
-        15
-      );
-      pushStep(
-        {
-          id: 'ingest',
-          text: `Ingested ${volunteers.length} volunteers (${availCount} available) & ${tasks.length} tasks`,
-          type: 'success',
-        },
-        30
-      );
-      pushStep(
-        {
-          id: 'constraints',
-          text: `Enforcing constraints: availability filter${options.strict_certification ? ', safety certification gate' : ''}${options.prefer_local_zone ? ', Hooghly/Nadia zone proximity' : ''}${feedbackHistory.length > 0 ? `, ${feedbackHistory.length} coordinator feedback rule(s)` : ''}`,
-          type: 'info',
-        },
-        50
-      );
-      pushStep(
-        {
-          id: 'dispatch',
-          text: options.offline_mode
-            ? 'Offline Disaster Mode enabled — solving locally with deterministic optimizer...'
-            : 'Shortlisting Top-K candidates and calling Gemini 2.0 Flash (Groq + deterministic fallback ready)...',
-          type: 'info',
-        },
-        70
-      );
-
-      const response = await optimizeAllocation(volunteers, tasks, feedbackHistory, options);
-      if (cancelled) return;
-
-      if ('error' in response) {
-        setFailed(true);
+        applyAllocationResponse(response, volunteers, tasks);
         setLoading(false);
-        setError(response.message);
-        pushStep({ id: 'err', text: `ERROR: ${response.message}`, type: 'error' }, 100);
-        onError(response.message);
-        return;
-      }
+        setError(null);
 
-      const metrics = response.stage_metrics;
-      const alerts = response.shortage_alerts ?? [];
-      const mapped = response.allocations.map((a) =>
-        mapToMatchResult(a, tasks, volunteers, feedbackHistory)
-      );
+        const matched = response.diagnostics.matched_count;
+        const unmatched = response.diagnostics.unmatched_count;
 
-      setResults(mapped);
-      setShortageAlerts(alerts);
-      setStageMetrics(metrics ?? null);
-      setLastRunAt(new Date().toISOString());
-      setLoading(false);
-      setError(null);
-
-      if (metrics) {
-        pushStep(
+        setVisibleSteps((prev) => [
+          ...prev,
           {
-            id: 'telemetry',
-            text: `Stage metrics: ${metrics.shortlisted_pairs}/${metrics.candidates_evaluated} pairs shortlisted · engine=${metrics.engine_mode}${metrics.cached ? ' (cached)' : ''} · ${metrics.duration_ms}ms`,
+            id: 'step-diag',
+            text: `Solver: ${response.diagnostics.solver} | Embeddings: ${response.diagnostics.embedding_provider} | Reasoning: ${response.diagnostics.reasoning_provider}`,
             type: 'success',
           },
-          88
-        );
-      }
-
-      const matched = mapped.filter((r) => r.status !== 'unmatched').length;
-      const unmatched = mapped.filter((r) => r.status === 'unmatched').length;
-
-      pushStep(
-        {
-          id: 'resolved',
-          text: `Allocated ${matched} of ${mapped.length} tasks with Top-3 backup queues generated`,
-          type: 'success',
-        },
-        95
-      );
-
-      if (alerts.length > 0 || unmatched > 0) {
-        pushStep(
           {
-            id: 'warn',
-            text: `ALERT: ${alerts.length || unmatched} staffing/certification gap(s) flagged for coordinator review`,
-            type: 'warn',
+            id: 'step-matches',
+            text: `Resolved ${matched} optimal matches (avg confidence ${response.diagnostics.avg_confidence}%) in ${response.diagnostics.elapsed_ms}ms`,
+            type: 'success',
           },
-          98
-        );
+          ...(unmatched > 0
+            ? [
+                {
+                  id: 'step-warn',
+                  text: `WARNING: ${unmatched} task(s) unmatched — skill gap or availability constraint`,
+                  type: 'warn' as const,
+                },
+              ]
+            : []),
+          {
+            id: 'step-done',
+            text: `Matchmaking complete. ${response.allocations.length} allocations persisted.`,
+            type: 'done',
+          },
+        ]);
+        setProgress(100);
+        setDone(true);
+
+        if (scoringSettings.auto_call_on_match) {
+          setVisibleSteps((prev) => [
+            ...prev,
+            {
+              id: 'step-autocall',
+              text: `Auto-Call enabled (${scoringSettings.disaster_severity}) — triggering priority alert calls...`,
+              type: 'info',
+            },
+          ]);
+          void dispatchPriorityCalls({
+            disaster_severity: scoringSettings.disaster_severity,
+            disaster_name: scoringSettings.disaster_name,
+          });
+        }
+
+        setTimeout(() => {
+          if (!cancelled) onComplete();
+        }, 750);
+      } catch {
+        if (cancelled) return;
+        setFailed(true);
+        setLoading(false);
+        setError('Could not reach backend server.');
+        setVisibleSteps((prev) => [
+          ...prev,
+          {
+            id: 'step-error',
+            text: 'ERROR: Could not reach backend. Verify FastAPI server is running.',
+            type: 'error',
+          },
+        ]);
+        onError('Could not reach backend. Verify FastAPI server is running.');
       }
+    }
 
-      pushStep(
-        { id: 'done', text: 'Optimization complete. Opening live results...', type: 'done' },
-        100
-      );
-      setDone(true);
-
-      setTimeout(() => {
-        if (!cancelled) onComplete();
-      }, 650);
-    };
-
-    runPipeline();
-
+    void executeStream();
     return () => {
       cancelled = true;
     };
@@ -221,7 +215,7 @@ export default function TerminalEngine({
               border: '1px solid hsl(160 84% 39% / 0.2)',
             }}
           >
-            v2.0
+            v2.0 Live SSE
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -252,16 +246,17 @@ export default function TerminalEngine({
           background: 'hsl(222 47% 8%)',
           border: '1px solid hsl(217 25% 15%)',
           maxHeight: '240px',
-          minHeight: '180px',
+          minHeight: '200px',
         }}
       >
-        <div className="mb-2" style={{ color: 'hsl(215 20% 45%)' }}>
-          # Real-time Pipeline Execution — {volunteers.length} volunteers · {tasks.length} tasks
+        <div className="mb-2" style={{ color: 'hsl(215 20% 40%)' }}>
+          # Live Backend Pipeline — {volunteers.length} volunteers · {tasks.length} tasks
         </div>
         {visibleSteps.map((step) => (
-          <div key={step.id} className={`flex items-start gap-2 mb-1.5 ${getStepColor(step.type)}`}>
+          <div key={step.id} className={`flex items-start gap-2 mb-1 ${getStepColor(step.type)}`}>
             <span className="shrink-0 w-3 text-center">{getStepPrefix(step.type)}</span>
             <span>{step.text}</span>
+            {activeStep === step.id && !done && !failed && <span className="terminal-cursor" />}
           </div>
         ))}
         <div ref={bottomRef} />

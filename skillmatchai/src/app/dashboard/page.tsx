@@ -4,6 +4,7 @@ import AppLayout from '@/components/AppLayout';
 import DashboardHeader from './components/DashboardHeader';
 import UploadSection from './components/UploadSection';
 import KPIBentoGrid from './components/KPIBentoGrid';
+import CallingAgentPanel from './components/CallingAgentPanel';
 import ResultsSection from './components/ResultsSection';
 
 export default function DashboardPage() {
@@ -13,6 +14,7 @@ export default function DashboardPage() {
         <DashboardHeader />
         <UploadSection />
         <KPIBentoGrid />
+        <CallingAgentPanel compact />
         <ResultsSection />
       </div>
     </AppLayout>

@@ -9,9 +9,9 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'SkillMatch AI — Disaster & Volunteer Allocation Platform',
+  title: 'SkillMatch AI — Volunteer Allocation Platform',
   description:
-    'Hybrid AI + deterministic volunteer-to-task allocation engine for disaster relief, medical camps, and community safety.',
+    'AI-powered volunteer-to-task matching for NGOs using semantic embeddings and optimal linear assignment.',
   icons: {
     icon: [{ url: '/favicon.ico', type: 'image/x-icon' }],
   },
@@ -19,8 +19,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <body>
+    <html lang="en" suppressHydrationWarning>
+      <body suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
     </html>
