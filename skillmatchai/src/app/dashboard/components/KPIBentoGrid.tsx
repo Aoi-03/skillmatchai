@@ -54,7 +54,9 @@ function KPICard({ card }: { card: KPICardData }) {
           {card.sub}
         </p>
         <span
-          className={`text-xs font-medium ${card.trendPositive ? 'text-emerald-400' : 'text-amber-400'}`}
+          className={`text-xs font-medium ${
+            card.trendPositive ? 'text-emerald-400' : 'text-amber-400'
+          }`}
         >
           {card.trend}
         </span>
@@ -64,117 +66,91 @@ function KPICard({ card }: { card: KPICardData }) {
 }
 
 export default function KPIBentoGrid() {
-  const { results, volunteers, shortageAlerts } = useAllocation();
-  const hasResults = results.length > 0;
-  const matched = results.filter((r) => r.status !== 'unmatched').length;
-  const unmatched = results.filter((r) => r.status === 'unmatched').length;
-
-  const totalSeatsNeeded = results.reduce((acc, r) => acc + (r.volunteersNeeded || 1), 0);
-  const totalSeatsFilled = results.reduce(
-    (acc, r) =>
-      acc + (r.teamMembers.length > 0 ? r.teamMembers.length : r.status === 'unmatched' ? 0 : 1),
-    0
-  );
+  const { results, volunteers, tasks } = useAllocation();
+  const data = results;
+  const matchedResults = data.filter((r) => r.status !== 'unmatched');
+  const matched = matchedResults.length;
+  const unmatched = data.filter((r) => r.status === 'unmatched').length;
+  const uniqueAssignedVolunteers = new Set(matchedResults.map((r) => r.assignedVolunteerId)).size;
 
   const avgConfidence =
     matched > 0
-      ? (
-          results
-            .filter((r) => r.status !== 'unmatched')
-            .reduce((s, r) => s + r.confidenceScore, 0) / matched
-        ).toFixed(1)
-      : '0';
-
-  const uniqueAssignedVols = new Set<string>();
-  results.forEach((r) => {
-    if (r.teamMembers.length > 0) {
-      r.teamMembers.forEach((m) => uniqueAssignedVols.add(m.volunteer_id));
-    } else if (r.assignedVolunteerId && r.assignedVolunteerId !== 'unassigned') {
-      uniqueAssignedVols.add(r.assignedVolunteerId);
-    }
-  });
-
-  const availableVolCount = volunteers.filter(
-    (v) =>
-      !['on-leave', 'on leave', 'unavailable', 'no-show', 'busy'].includes(
-        v.availability.toLowerCase()
-      )
-  ).length;
+      ? (matchedResults.reduce((s, r) => s + r.confidenceScore, 0) / matched).toFixed(1)
+      : '0.0';
 
   const utilization =
-    hasResults && availableVolCount > 0
-      ? Math.min(100, Math.round((uniqueAssignedVols.size / availableVolCount) * 100))
-      : 0;
+    volunteers.length > 0 ? Math.round((uniqueAssignedVolunteers / volunteers.length) * 100) : 0;
 
   const KPI_CARDS: KPICardData[] = [
     {
       id: 'kpi-matches',
-      label: 'Tasks & Seats Staffed',
-      value: hasResults ? `${matched}/${results.length}` : '0',
-      sub: hasResults
-        ? `${totalSeatsFilled} of ${totalSeatsNeeded} volunteer slots filled`
-        : 'Load data & run engine',
+      label: 'Total Matches Made',
+      value: String(matched),
+      sub: `of ${data.length || tasks.length} tasks`,
       icon: CheckCircle2,
       iconColor: 'text-emerald-400',
       iconBg: 'bg-emerald-950/60',
-      trend: hasResults ? `${unmatched} unassigned task(s)` : 'Awaiting run',
-      trendPositive: hasResults && unmatched === 0,
+      trend: data.length === 0 ? 'Awaiting engine run' : `${unmatched} unmatched`,
+      trendPositive: unmatched === 0,
       highlight: false,
     },
     {
       id: 'kpi-confidence',
       label: 'Avg Match Confidence',
-      value: hasResults ? `${avgConfidence}%` : '—',
-      sub: hasResults ? `across ${matched} active matches` : 'Skill + zone + cert weighted',
+      value: `${avgConfidence}%`,
+      sub: `across ${matched} active matches`,
       icon: TrendingUp,
       iconColor: 'text-emerald-400',
       iconBg: 'bg-emerald-950/60',
-      trend: !hasResults
-        ? 'No matches computed'
-        : Number(avgConfidence) >= 80
-          ? 'High alignment'
-          : 'Moderate alignment',
-      trendPositive: !hasResults || Number(avgConfidence) >= 80,
+      trend:
+        matched === 0
+          ? 'No active matches'
+          : Number(avgConfidence) >= 80
+            ? 'High confidence'
+            : 'Moderate confidence',
+      trendPositive: Number(avgConfidence) >= 80 || matched === 0,
       highlight: true,
     },
     {
       id: 'kpi-unassigned',
-      label: 'Shortage & Gap Alerts',
-      value: String(shortageAlerts.length || unmatched),
-      sub: 'critical gaps / partial teams',
+      label: 'Unassigned Tasks',
+      value: String(unmatched),
+      sub: 'require manual review',
       icon: AlertTriangle,
       iconColor: 'text-amber-400',
       iconBg: 'bg-amber-950/60',
-      trend: !hasResults
-        ? 'Run engine to inspect gaps'
-        : shortageAlerts.length > 0 || unmatched > 0
-          ? 'Manual escalation needed'
-          : 'All slots fully staffed',
-      trendPositive: hasResults && shortageAlerts.length === 0 && unmatched === 0,
+      trend:
+        data.length === 0
+          ? 'Ready to optimize'
+          : unmatched > 0
+            ? 'Skill or availability gaps'
+            : 'All tasks assigned',
+      trendPositive: unmatched === 0,
       highlight: false,
-      alert: hasResults && (shortageAlerts.length > 0 || unmatched > 0),
+      alert: unmatched > 0,
     },
     {
       id: 'kpi-utilization',
-      label: 'Active Roster Utilization',
+      label: 'Volunteer Utilization',
       value: `${utilization}%`,
-      sub: `${uniqueAssignedVols.size} of ${availableVolCount || volunteers.length} available volunteers`,
+      sub: `${uniqueAssignedVolunteers} of ${volunteers.length} volunteers`,
       icon: Users,
       iconColor: 'text-sky-400',
       iconBg: 'bg-sky-950/60',
-      trend: !hasResults
-        ? `${volunteers.length} volunteers in roster`
-        : utilization >= 60
-          ? 'Balanced deployment'
-          : 'Reserve pool on standby',
-      trendPositive: !hasResults || utilization >= 50,
+      trend:
+        volunteers.length === 0
+          ? 'No roster loaded'
+          : utilization >= 75
+            ? 'Strong utilization'
+            : 'Reserve capacity available',
+      trendPositive: utilization >= 75 || volunteers.length === 0,
       highlight: false,
     },
   ];
 
   return (
     <div className="mb-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
         {KPI_CARDS.map((card) => (
           <KPICard key={card.id} card={card} />
         ))}

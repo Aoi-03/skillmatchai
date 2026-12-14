@@ -1,359 +1,621 @@
-// ── Types matching backend v2.0 schema ────────────────────────────────────────
+import {
+  TaskPayload,
+  VolunteerPayload,
+  buildAllocationCsv,
+  parseTasks,
+  parseVolunteers,
+} from './csv';
 
-export interface VolunteerPayload {
-  id: string;
-  name: string;
-  skills: string[];
-  availability: string;
-  location: string;
-  district?: string;
-  certifications: string[];
-  languages: string[];
-  max_tasks: number;
-  verified: boolean;
-  phone: string;
-}
+export type {
+  ExperienceLevel,
+  MatchResult,
+  TaskPayload,
+  TaskStatus,
+  UrgencyLevel,
+  VolunteerPayload,
+} from './csv';
+export { buildAllocationCsv, parseTasks, parseVolunteers };
 
-export interface TaskPayload {
-  id: string;
-  title: string;
-  required_skills: string[];
-  urgency_level: 'Critical' | 'High' | 'Medium' | 'Low';
-  location: string;
-  category: string;
-  required_certifications: string[];
-  volunteers_needed: number;
-  language_preference: string;
-  shift_hours: number;
-}
-
-export interface FeedbackRule {
+export interface LockedAssignment {
   task_id: string;
-  task_title?: string;
   volunteer_id: string;
-  volunteer_name?: string;
-  decision: 'confirmed' | 'rejected';
-  reason: string;
 }
 
-export interface OptimizationOptions {
-  prefer_local_zone: boolean;
-  strict_certification: boolean;
-  offline_mode: boolean;
-  allow_multi_volunteer: boolean;
-  top_k_shortlist: number;
+export type DisasterSeverity = 'Catastrophic' | 'Severe' | 'Moderate' | 'Minor';
+
+export type CallStatus =
+  | 'queued'
+  | 'dialing'
+  | 'ringing'
+  | 'answered'
+  | 'confirmed'
+  | 'declined'
+  | 'failed'
+  | 'skipped_no_phone'
+  | 'skipped_threshold';
+
+export interface ScoringSettings {
+  campaign_name: string;
+  skill_weight: number;
+  urgency_weight: number;
+  operational_weight: number;
+  matched_threshold: number;
+  min_feasible_score: number;
+  strict_availability: boolean;
+  strict_location: boolean;
+  use_llm_reasoning: boolean;
+  auto_call_on_match: boolean;
+  disaster_severity: DisasterSeverity;
+  disaster_name: string;
 }
 
-export interface BackupCandidate {
-  volunteer_id: string;
-  volunteer_name: string;
-  confidence_score: number;
-  location: string;
-  zone_match: string;
-  reasoning: string;
-}
-
-export interface AssignedMember {
-  volunteer_id: string;
-  volunteer_name: string;
-  confidence_score: number;
-  location: string;
-  zone_match: string;
-  phone: string;
-  verified: boolean;
-  matched_skills: string[];
-  reasoning: string;
-}
+export const DEFAULT_SCORING_SETTINGS: ScoringSettings = {
+  campaign_name: 'Spring Campaign 2026',
+  skill_weight: 0.65,
+  urgency_weight: 0.2,
+  operational_weight: 0.15,
+  matched_threshold: 75,
+  min_feasible_score: 35,
+  strict_availability: true,
+  strict_location: false,
+  use_llm_reasoning: true,
+  auto_call_on_match: false,
+  disaster_severity: 'Severe',
+  disaster_name: 'Regional Emergency Response',
+};
 
 export interface AllocationResult {
   task_id: string;
   volunteer_id: string;
-  volunteer_name?: string;
   confidence_score: number;
   allocation_reasoning: string;
+  skill_match_score?: number;
   matched_skills?: string[];
   missing_skills?: string[];
-  zone_match?: string;
-  distance_km?: number | null;
-  certification_status?: string;
-  volunteers_needed?: number;
-  team_members?: AssignedMember[];
-  backup_candidates?: BackupCandidate[];
-  score_breakdown?: Record<string, number>;
+  is_locked?: boolean;
+  status?: 'matched' | 'partial' | 'unmatched' | 'confirmed';
 }
 
-export interface ShortageAlert {
-  task_id: string;
-  task_title: string;
-  urgency_level: string;
-  location: string;
-  needed: number;
-  assigned: number;
-  missing_skills: string[];
-  missing_certifications: string[];
-  severity: 'critical' | 'warning';
-  message: string;
-}
-
-export interface StageMetrics {
-  engine_mode: 'gemini' | 'groq' | 'deterministic_fallback';
-  cached: boolean;
-  duration_ms: number;
-  volunteers_total: number;
-  volunteers_available: number;
-  volunteers_filtered_out: number;
-  tasks_total: number;
-  candidates_evaluated: number;
-  shortlisted_pairs: number;
-  constraints_enforced: string[];
+export interface SolverDiagnostics {
+  embedding_provider: string;
+  embedding_dim: number;
+  solver: string;
+  reasoning_provider: string;
+  matrix_shape: number[];
+  matched_count: number;
+  unmatched_count: number;
+  avg_confidence: number;
+  elapsed_ms: number;
 }
 
 export interface AllocationResponse {
+  run_id: string;
+  timestamp: string;
+  campaign_name: string;
   allocations: AllocationResult[];
-  shortage_alerts?: ShortageAlert[];
-  stage_metrics?: StageMetrics;
+  diagnostics: SolverDiagnostics;
 }
+
+export interface RunSummary {
+  run_id: string;
+  timestamp: string;
+  campaign_name: string;
+  volunteer_count: number;
+  task_count: number;
+  matched_count: number;
+  unmatched_count: number;
+  avg_confidence: number;
+  embedding_provider: string;
+  reasoning_provider: string;
+  elapsed_ms: number;
+}
+
+export interface RunDetail {
+  response: AllocationResponse;
+  volunteers: VolunteerPayload[];
+  tasks: TaskPayload[];
+}
+
+export interface ProviderStatus {
+  embedding_provider: string;
+  embedding_dim: number;
+  primary_llm: string;
+  gemini_configured: boolean;
+  fallback_llm: string;
+  groq_configured: boolean;
+  twilio_configured?: boolean;
+  bland_configured?: boolean;
+  auth_enabled: boolean;
+}
+
+export interface CallLogItem {
+  call_id: string;
+  run_id: string;
+  task_id: string;
+  task_title: string;
+  volunteer_id: string;
+  volunteer_name: string;
+  phone_number?: string | null;
+  disaster_severity: DisasterSeverity;
+  urgency_level: 'Critical' | 'High' | 'Medium' | 'Low';
+  priority_rank: number;
+  priority_score: number;
+  confidence_score: number;
+  status: CallStatus;
+  provider: string;
+  script: string;
+  dtmf_response?: string | null;
+  external_call_sid?: string | null;
+  error_detail?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CallDispatchRequest {
+  run_id?: string | null;
+  disaster_severity: DisasterSeverity;
+  disaster_name: string;
+  include_partial?: boolean;
+  task_ids?: string[] | null;
+  use_ai_script?: boolean;
+}
+
+export interface CallDispatchResponse {
+  dispatch_id: string;
+  disaster_severity: DisasterSeverity;
+  disaster_name: string;
+  provider: string;
+  total_queued: number;
+  dispatched_count: number;
+  skipped_count: number;
+  calls: CallLogItem[];
+}
+
+export type CallingStreamEvent =
+  | { type: 'stage'; message: string; progress: number }
+  | { type: 'call'; message: string; progress: number; call: CallLogItem }
+  | { type: 'complete'; progress: number; result: CallDispatchResponse }
+  | { type: 'error'; message: string };
 
 export interface ApiError {
   error: true;
   message: string;
 }
 
-export interface HealthResponse {
-  status: string;
-  gemini_configured: boolean;
-  groq_configured: boolean;
-  offline_fallback_ready: boolean;
-  mode: string;
+export interface StreamStageEvent {
+  type: 'stage';
+  stage: string;
+  message: string;
+  progress: number;
 }
 
-// ── RFC-4180 aware CSV parser & list helpers ──────────────────────────────────
-
-function splitCSVLine(line: string): string[] {
-  const fields: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === ',' && !inQuotes) {
-      fields.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  fields.push(current.trim());
-  return fields;
+export interface StreamCompleteEvent {
+  type: 'complete';
+  progress: number;
+  result: AllocationResponse;
 }
 
-function parseCSVRows(text: string): Record<string, string>[] {
-  const lines = text
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .trim()
-    .split('\n')
-    .filter((l) => l.trim().length > 0);
-  if (lines.length < 2) return [];
-  const headers = splitCSVLine(lines[0]).map((h) => h.toLowerCase().replace(/\s+/g, '_'));
-  return lines.slice(1).map((line) => {
-    const values = splitCSVLine(line);
-    return Object.fromEntries(headers.map((h, i) => [h, values[i] ?? '']));
-  });
+export interface StreamErrorEvent {
+  type: 'error';
+  message: string;
 }
 
-function parseMultiValue(raw: unknown): string[] {
-  if (Array.isArray(raw)) {
-    return raw.map((x) => String(x).trim()).filter(Boolean);
-  }
-  if (typeof raw !== 'string') return [];
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  const delimiter = trimmed.includes('|') ? '|' : trimmed.includes(';') ? ';' : ',';
-  return trimmed
-    .split(delimiter)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-export function parseVolunteers(text: string, filename: string): VolunteerPayload[] {
-  const isJson = filename.toLowerCase().endsWith('.json');
-  const rows: Record<string, unknown>[] = isJson ? JSON.parse(text) : parseCSVRows(text);
-  return rows.map((r, i) => ({
-    id: String(r.id || `vol-${i + 1}`),
-    name: String(r.name || `Volunteer ${i + 1}`),
-    skills: parseMultiValue(r.skills),
-    availability: String(r.availability || 'available').toLowerCase(),
-    location: String(r.location || r.block || 'Hooghly'),
-    district: String(r.district || ''),
-    certifications: parseMultiValue(r.certifications),
-    languages:
-      parseMultiValue(r.languages).length > 0 ? parseMultiValue(r.languages) : ['Bengali', 'Hindi'],
-    max_tasks: Math.min(5, Math.max(1, Number(r.max_tasks) || 1)),
-    verified:
-      String(r.verified).toLowerCase() === 'true' ||
-      r.verified === true ||
-      parseMultiValue(r.certifications).length > 0,
-    phone: String(r.phone || ''),
-  }));
-}
-
-export function parseTasks(text: string, filename: string): TaskPayload[] {
-  const isJson = filename.toLowerCase().endsWith('.json');
-  const rows: Record<string, unknown>[] = isJson ? JSON.parse(text) : parseCSVRows(text);
-  const validUrgency = new Set(['Critical', 'High', 'Medium', 'Low']);
-  return rows.map((r, i) => {
-    const rawUrgency = String(r.urgency_level || r.priority || 'Medium');
-    const normalizedUrgency =
-      rawUrgency.charAt(0).toUpperCase() + rawUrgency.slice(1).toLowerCase();
-    return {
-      id: String(r.id || `task-${i + 1}`),
-      title: String(r.title || r.name || `Task ${i + 1}`),
-      required_skills: parseMultiValue(r.required_skills),
-      urgency_level: validUrgency.has(normalizedUrgency)
-        ? (normalizedUrgency as TaskPayload['urgency_level'])
-        : 'Medium',
-      location: String(r.location || r.block || 'Hooghly'),
-      category: String(r.category || 'Relief'),
-      required_certifications: parseMultiValue(r.required_certifications),
-      volunteers_needed: Math.min(20, Math.max(1, Number(r.volunteers_needed) || 1)),
-      language_preference: String(r.language_preference || ''),
-      shift_hours: Math.min(72, Math.max(1, Number(r.shift_hours) || 6)),
-    };
-  });
-}
-
-export function volunteersToCSV(volunteers: VolunteerPayload[]): string {
-  const header =
-    'id,name,skills,availability,location,certifications,languages,max_tasks,verified,phone';
-  const rows = volunteers.map((v) =>
-    [
-      v.id,
-      `"${v.name.replace(/"/g, '""')}"`,
-      `"${v.skills.join('|')}"`,
-      v.availability,
-      `"${v.location}"`,
-      `"${v.certifications.join('|')}"`,
-      `"${v.languages.join('|')}"`,
-      v.max_tasks,
-      v.verified,
-      v.phone,
-    ].join(',')
-  );
-  return [header, ...rows].join('\n');
-}
-
-export function tasksToCSV(tasks: TaskPayload[]): string {
-  const header =
-    'id,title,required_skills,urgency_level,location,category,required_certifications,volunteers_needed,language_preference,shift_hours';
-  const rows = tasks.map((t) =>
-    [
-      t.id,
-      `"${t.title.replace(/"/g, '""')}"`,
-      `"${t.required_skills.join('|')}"`,
-      t.urgency_level,
-      `"${t.location}"`,
-      `"${t.category}"`,
-      `"${t.required_certifications.join('|')}"`,
-      t.volunteers_needed,
-      `"${t.language_preference}"`,
-      t.shift_hours,
-    ].join(',')
-  );
-  return [header, ...rows].join('\n');
-}
-
-export function downloadTextFile(content: string, filename: string, mime = 'text/csv') {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-// ── API client ────────────────────────────────────────────────────────────────
+export type StreamEvent = StreamStageEvent | StreamCompleteEvent | StreamErrorEvent;
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const API_KEY = process.env.NEXT_PUBLIC_API_KEY || '';
 
-export async function checkBackendHealth(): Promise<HealthResponse | null> {
+function buildHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...extra,
+  };
+  if (API_KEY) {
+    headers['X-API-Key'] = API_KEY;
+  }
+  return headers;
+}
+
+async function parseErrorMessage(res: Response): Promise<string> {
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(`${API_BASE}/api/v1/health`, { signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    return (await res.json()) as HealthResponse;
+    const body = (await res.json()) as { detail?: string; message?: string };
+    return body.detail || body.message || `Server error (${res.status})`;
   } catch {
-    return null;
+    return `Server error (${res.status})`;
   }
 }
 
 export async function optimizeAllocation(
   volunteers: VolunteerPayload[],
   tasks: TaskPayload[],
-  feedback_history: FeedbackRule[] = [],
-  options?: Partial<OptimizationOptions>
+  lockedAssignments: LockedAssignment[] = [],
+  settings?: ScoringSettings
 ): Promise<AllocationResponse | ApiError> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45000);
+  const res = await fetch(`${API_BASE}/api/v1/optimize-allocation`, {
+    method: 'POST',
+    headers: buildHeaders(),
+    body: JSON.stringify({
+      volunteers,
+      tasks,
+      locked_assignments: lockedAssignments,
+      settings,
+    }),
+  });
 
+  if (!res.ok) {
+    return { error: true, message: await parseErrorMessage(res) };
+  }
+
+  return (await res.json()) as AllocationResponse;
+}
+
+export async function optimizeAllocationStream(
+  volunteers: VolunteerPayload[],
+  tasks: TaskPayload[],
+  onEvent: (event: StreamEvent) => void,
+  lockedAssignments: LockedAssignment[] = [],
+  settings?: ScoringSettings
+): Promise<AllocationResponse | ApiError> {
+  const res = await fetch(`${API_BASE}/api/v1/optimize-allocation/stream`, {
+    method: 'POST',
+    headers: buildHeaders(),
+    body: JSON.stringify({
+      volunteers,
+      tasks,
+      locked_assignments: lockedAssignments,
+      settings,
+    }),
+  });
+
+  if (!res.ok) {
+    return { error: true, message: await parseErrorMessage(res) };
+  }
+
+  if (!res.body) {
+    return optimizeAllocation(volunteers, tasks, lockedAssignments, settings);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalResponse: AllocationResponse | null = null;
+  let streamError: string | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() ?? '';
+
+    for (const part of parts) {
+      for (const line of part.split('\n')) {
+        if (!line.startsWith('data: ')) continue;
+        try {
+          const evt = JSON.parse(line.slice(6).trim()) as StreamEvent;
+          onEvent(evt);
+          if (evt.type === 'complete') {
+            finalResponse = evt.result;
+          } else if (evt.type === 'error') {
+            streamError = evt.message;
+          }
+        } catch {
+          // Ignore malformed SSE chunk
+        }
+      }
+    }
+  }
+
+  if (streamError) {
+    return { error: true, message: streamError };
+  }
+  if (!finalResponse) {
+    return { error: true, message: 'Stream ended without an allocation result.' };
+  }
+  return finalResponse;
+}
+
+export async function fetchBackendHydration(): Promise<{
+  connected: boolean;
+  volunteers: VolunteerPayload[];
+  tasks: TaskPayload[];
+  latestRun: AllocationResponse | null;
+  runs: RunSummary[];
+  settings: ScoringSettings;
+  providerStatus: ProviderStatus | null;
+}> {
   try {
-    const res = await fetch(`${API_BASE}/api/v1/optimize-allocation`, {
+    const healthRes = await fetch(`${API_BASE}/api/v1/health`, {
+      headers: buildHeaders(),
+    });
+    if (!healthRes.ok) {
+      throw new Error('Health check failed');
+    }
+
+    const [volRes, taskRes, latestRes, runsRes, setRes, provRes] = await Promise.all([
+      fetch(`${API_BASE}/api/v1/volunteers`, { headers: buildHeaders() }),
+      fetch(`${API_BASE}/api/v1/tasks`, { headers: buildHeaders() }),
+      fetch(`${API_BASE}/api/v1/runs/latest`, { headers: buildHeaders() }),
+      fetch(`${API_BASE}/api/v1/runs`, { headers: buildHeaders() }),
+      fetch(`${API_BASE}/api/v1/settings`, { headers: buildHeaders() }),
+      fetch(`${API_BASE}/api/v1/providers/status`, { headers: buildHeaders() }),
+    ]);
+
+    return {
+      connected: true,
+      volunteers: volRes.ok ? ((await volRes.json()) as VolunteerPayload[]) : [],
+      tasks: taskRes.ok ? ((await taskRes.json()) as TaskPayload[]) : [],
+      latestRun: latestRes.ok ? ((await latestRes.json()) as AllocationResponse | null) : null,
+      runs: runsRes.ok ? ((await runsRes.json()) as RunSummary[]) : [],
+      settings: setRes.ok ? ((await setRes.json()) as ScoringSettings) : DEFAULT_SCORING_SETTINGS,
+      providerStatus: provRes.ok ? ((await provRes.json()) as ProviderStatus) : null,
+    };
+  } catch {
+    return {
+      connected: false,
+      volunteers: [],
+      tasks: [],
+      latestRun: null,
+      runs: [],
+      settings: DEFAULT_SCORING_SETTINGS,
+      providerStatus: null,
+    };
+  }
+}
+
+export async function syncVolunteersApi(volunteers: VolunteerPayload[]): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/volunteers`, {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify(volunteers),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function upsertVolunteerApi(volunteer: VolunteerPayload): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/volunteers`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
+      headers: buildHeaders(),
+      body: JSON.stringify(volunteer),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteVolunteerApi(volunteerId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/volunteers/${encodeURIComponent(volunteerId)}`, {
+      method: 'DELETE',
+      headers: buildHeaders(),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function syncTasksApi(tasks: TaskPayload[]): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/tasks`, {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify(tasks),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function upsertTaskApi(task: TaskPayload): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/tasks`, {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify(task),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteTaskApi(taskId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+      method: 'DELETE',
+      headers: buildHeaders(),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function overrideAllocationApi(
+  taskId: string,
+  volunteerId: string,
+  isLocked: boolean,
+  reason?: string
+): Promise<AllocationResponse | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/allocations/${encodeURIComponent(taskId)}`, {
+      method: 'PATCH',
+      headers: buildHeaders(),
       body: JSON.stringify({
-        volunteers,
-        tasks,
-        feedback_history,
-        options: {
-          prefer_local_zone: options?.prefer_local_zone ?? true,
-          strict_certification: options?.strict_certification ?? true,
-          offline_mode: options?.offline_mode ?? false,
-          allow_multi_volunteer: options?.allow_multi_volunteer ?? true,
-          top_k_shortlist: options?.top_k_shortlist ?? 5,
-        },
+        volunteer_id: volunteerId,
+        is_locked: isLocked,
+        reason,
       }),
     });
+    if (!res.ok) return null;
+    return (await res.json()) as AllocationResponse;
+  } catch {
+    return null;
+  }
+}
 
-    const rawText = await res.text();
-    let data: Record<string, unknown>;
-    try {
-      data = JSON.parse(rawText);
-    } catch {
-      return { error: true, message: `Backend returned non-JSON response (${res.status}).` };
-    }
+export async function saveSettingsApi(settings: ScoringSettings): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/settings`, {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify(settings),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
-    if (!res.ok || data.error) {
-      return {
-        error: true,
-        message: String(data.message || data.detail || `Server error (${res.status})`),
-      };
-    }
+export async function fetchRunsApi(): Promise<RunSummary[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/runs`, { headers: buildHeaders() });
+    if (!res.ok) return [];
+    return (await res.json()) as RunSummary[];
+  } catch {
+    return [];
+  }
+}
 
-    return data as unknown as AllocationResponse;
-  } catch (err: unknown) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      return {
-        error: true,
-        message:
-          'Request timed out after 45s. Try enabling Offline Deterministic Mode in Settings.',
-      };
+export async function fetchRunDetailApi(runId: string): Promise<RunDetail | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/runs/${encodeURIComponent(runId)}`, {
+      headers: buildHeaders(),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as RunDetail;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteRunApi(runId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/runs/${encodeURIComponent(runId)}`, {
+      method: 'DELETE',
+      headers: buildHeaders(),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function dispatchCallingAgentApi(
+  req: CallDispatchRequest
+): Promise<CallDispatchResponse | ApiError> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/calling-agent/dispatch`, {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify(req),
+    });
+    if (!res.ok) {
+      return { error: true, message: await parseErrorMessage(res) };
     }
-    return {
-      error: true,
-      message: 'Could not reach backend API. Check server status or NEXT_PUBLIC_API_URL.',
-    };
-  } finally {
-    clearTimeout(timer);
+    return (await res.json()) as CallDispatchResponse;
+  } catch {
+    return { error: true, message: 'Could not reach Calling Agent backend.' };
+  }
+}
+
+export async function dispatchCallingAgentStream(
+  req: CallDispatchRequest,
+  onEvent: (evt: CallingStreamEvent) => void
+): Promise<CallDispatchResponse | ApiError> {
+  const res = await fetch(`${API_BASE}/api/v1/calling-agent/dispatch/stream`, {
+    method: 'POST',
+    headers: buildHeaders(),
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) {
+    return { error: true, message: await parseErrorMessage(res) };
+  }
+  if (!res.body) {
+    return dispatchCallingAgentApi(req);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalResult: CallDispatchResponse | null = null;
+  let streamErr: string | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() ?? '';
+    for (const part of parts) {
+      for (const line of part.split('\n')) {
+        if (!line.startsWith('data: ')) continue;
+        try {
+          const evt = JSON.parse(line.slice(6).trim()) as CallingStreamEvent;
+          onEvent(evt);
+          if (evt.type === 'complete') finalResult = evt.result;
+          if (evt.type === 'error') streamErr = evt.message;
+        } catch {
+          // Ignore malformed chunk
+        }
+      }
+    }
+  }
+  if (streamErr) return { error: true, message: streamErr };
+  if (!finalResult) return { error: true, message: 'Call stream ended unexpectedly.' };
+  return finalResult;
+}
+
+export async function fetchCallLogsApi(): Promise<CallLogItem[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/calling-agent/logs`, {
+      headers: buildHeaders(),
+    });
+    if (!res.ok) return [];
+    return (await res.json()) as CallLogItem[];
+  } catch {
+    return [];
+  }
+}
+
+export async function acknowledgeCallApi(
+  callId: string,
+  decision: 'confirmed' | 'declined' | 'no-answer',
+  dtmfDigit?: string
+): Promise<CallLogItem | null> {
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/v1/calling-agent/logs/${encodeURIComponent(callId)}/acknowledge`,
+      {
+        method: 'POST',
+        headers: buildHeaders(),
+        body: JSON.stringify({ decision, dtmf_digit: dtmfDigit }),
+      }
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as CallLogItem;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearCallLogsApi(): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/calling-agent/logs`, {
+      method: 'DELETE',
+      headers: buildHeaders(),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }

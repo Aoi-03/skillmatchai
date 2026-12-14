@@ -1,16 +1,38 @@
-# Local scratch, form screenshots & OS files
+# Environment & secret files (never commit real secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+*service-account*.json
+
+# Local databases & runtime artifacts
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Next.js build & dependencies
+node_modules/
+.next/
+out/
+build/
+*.tsbuildinfo
+package-lock.json
+
+# OS & scratch artifacts
 temp.md
 1.png
 2.png
 .DS_Store
 Thumbs.db
-
-# Python caches & virtualenvs
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.venv/
-venv/
-
-# Local environment overrides
-.env*.local

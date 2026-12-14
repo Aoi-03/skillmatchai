@@ -1,6 +1,16 @@
 .env
+.env.*
+!.env.example
 __pycache__/
 *.pyc
 *.pyo
 .venv/
 venv/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+.pytest_cache/
